@@ -1,11 +1,11 @@
 // A stand-in for the AQUA Pay payments API, for local tests only. It answers the calls the
 // plugin makes, in the shape AQUA Pay answers them, and has /_mock/ routes to move a payment
-// along (accept before confirmation, pay, revoke, expire). No dependencies.
+// along (accept before confirmation, pay, revoke) and /_mock/ttl/:s to shorten new payments' window. No dependencies.
 import http from 'node:http';
 import { randomBytes } from 'node:crypto';
 
 const KEY = process.env.MOCK_KEY ?? 'ak_live_testkey000000000000';
-const TTL_MS = Number(process.env.MOCK_TTL_S ?? 600) * 1000;
+let TTL_MS = Number(process.env.MOCK_TTL_S ?? 600) * 1000;
 const PORT = Number(process.env.MOCK_PORT ?? 8787);
 const USDT_ASSET = 'ce091c998b83c78bb71a632313ba3760f1763d9cfcffae02258ffa9865a37bd2';
 const ALLOWANCE = 0.01; // the Liquid fee AQUA Pay lets the merchant cover
@@ -14,9 +14,7 @@ const payments = new Map();
 const idem = new Map();
 const log = [];
 
-function view(p) {
-    if (p.status === 'pending' && Date.now() > p.expiresAt && p.acceptance !== 'accepted') p.status = 'expired';
-    const usdt = p.status === 'pending' || p.status === 'paid' || p.late;
+function view(p, created = false) {
     return {
         payment_id: p.id, status: p.status, amount_fiat: p.amount, currency: p.currency,
         amount_sats: 12345, invoice_sats: 12345,
@@ -25,7 +23,7 @@ function view(p) {
         usdt_amount: p.usdtAmount,
         usdt_bip21_uri: `liquidnetwork:${p.address}?amount=${p.usdtAmount}&assetid=${USDT_ASSET}`,
         checkout_url: `https://pay.example/pay/${p.id}`,
-        expires_at: new Date(p.expiresAt).toISOString(),
+        ...(created ? { expires_at: new Date(p.expiresAt).toISOString() } : {}),
         created_at: new Date(p.createdAt).toISOString(),
         settled_at: p.status === 'paid' ? new Date().toISOString() : null,
         settled_asset: p.status === 'paid' ? 'usdt' : null,
@@ -50,16 +48,17 @@ const server = http.createServer((req, res) => {
         console.log(JSON.stringify(entry));
 
         // Test controls (not part of AQUA Pay)
-        let m = url.pathname.match(/^\/_mock\/(\w+)\/(accept|pay|revoke|expire)$/);
+        let m = url.pathname.match(/^\/_mock\/(\w+)\/(accept|pay|revoke)$/);
         if (m && req.method === 'POST') {
             const p = payments.get(m[1]);
             if (!p) return send(res, 404, { error: 'no such payment' });
             if (m[2] === 'accept') { p.acceptance = 'accepted'; p.txid = randomBytes(32).toString('hex'); }
-            if (m[2] === 'pay') { if (p.status === 'expired') p.late = true; p.status = 'paid'; p.txid ??= randomBytes(32).toString('hex'); }
+            if (m[2] === 'pay') { p.status = 'paid'; p.txid ??= randomBytes(32).toString('hex'); }
             if (m[2] === 'revoke') { p.acceptance = 'revoked'; }
-            if (m[2] === 'expire') { p.expiresAt = Date.now() - 1; }
             return send(res, 200, view(p));
         }
+        m = url.pathname.match(/^\/_mock\/ttl\/(\d+)$/);
+        if (m && req.method === 'POST') { TTL_MS = Number(m[1]) * 1000; return send(res, 200, { ttl_s: Number(m[1]) }); }
         if (url.pathname === '/_mock/log') return send(res, 200, log);
         if (url.pathname === '/_mock/payments') return send(res, 200, [...payments.values()].map(view));
 
@@ -74,7 +73,7 @@ const server = http.createServer((req, res) => {
             if (key && idem.has(key)) {
                 const prev = idem.get(key);
                 if (prev.hash !== raw) return send(res, 422, { error: 'idempotency_key_reused_with_different_payload' });
-                return send(res, 201, view(payments.get(prev.id)));
+                return send(res, 201, view(payments.get(prev.id), true));
             }
             const amount = Number(body.amount);
             if (!(amount > 0) || !body.currency) return send(res, 400, { error: 'amount and currency are required' });
@@ -89,7 +88,7 @@ const server = http.createServer((req, res) => {
             };
             payments.set(id, p);
             if (key) idem.set(key, { hash: raw, id });
-            return send(res, 201, view(p));
+            return send(res, 201, view(p, true));
         }
         m = url.pathname.match(/^\/api\/v1\/payments\/(\w+)$/);
         if (req.method === 'GET' && m) {

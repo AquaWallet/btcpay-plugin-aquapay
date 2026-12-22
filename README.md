@@ -23,8 +23,9 @@ USDT now shows at checkout as **USDT (Liquid) via AQUA Pay** (payment method id 
   - AQUA Pay **accepted** the payment before its first confirmation → the invoice goes to
     *Processing*. If AQUA Pay later withdraws that acceptance, the payment no longer counts.
   - AQUA Pay says **paid** → *Settled*.
-- An AQUA Pay payment closes after 10 minutes. If the invoice is still open and unpaid, the
-  plugin opens a new one. It keeps watching the old one, and for 25 hours after expired
+- An AQUA Pay payment closes after 10 minutes. About 90 seconds before that, if the invoice is
+  still open and unpaid, the plugin swaps in a new one, so the checkout never shows a link that
+  is about to close. It keeps watching the old one, and for 25 hours after expired
   invoices, so a late payment is still credited (BTCPay marks it *paid late*).
 - **Pricing:** 1 USDT = 1 USD, the same as AQUA Pay. Other currencies convert through BTC with
   the store's exchange (`USDT_X = BTC_X / BTC_USD`), so BTC, SATS and fiat invoices all work.

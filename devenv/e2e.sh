@@ -2,7 +2,7 @@
 # End-to-end check against the local BTCPay (docker compose up -d, then ./redeploy.sh) and the
 # stand-in AQUA Pay. Creates an admin and a store on first run, then checks:
 #   config validation · lazy activation · 0-conf accepted → Processing · paid → Settled ·
-#   AQUA Pay payment closing → renewed · late payment to the closed one → Settled ·
+#   AQUA Pay payment about to close → renewed · late payment to the closed one → Settled ·
 #   acceptance withdrawn → back to New · BTC / SATS / JPY invoices priced
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -47,8 +47,10 @@ curl -s -X POST $M/_mock/$P/pay >/dev/null; wait_status $I Settled || fail "paid
 ok "paid → Settled"
 
 # Closing and renewal, then a late payment to the first one
+# AQUA Pay keeps "pending" after the window closes; the plugin must go by expires_at.
+curl -s -X POST $M/_mock/ttl/100 >/dev/null
 I=$(invoice 25.50 USD); activate $I >/dev/null; P1=$(pm $I | jq -r .additionalData.paymentId)
-curl -s -X POST $M/_mock/$P1/expire >/dev/null
+curl -s -X POST $M/_mock/ttl/600 >/dev/null
 for _ in $(seq 1 15); do P2=$(pm $I | jq -r .additionalData.paymentId); [ "$P2" != "$P1" ] && break; sleep 2; done
 [ "$P2" != "$P1" ] || fail "closed AQUA Pay payment not renewed"
 pm $I | jq -e --arg p "$P1" '.additionalData.earlier | map(.paymentId) | index($p) != null' >/dev/null || fail "earlier payment not kept"

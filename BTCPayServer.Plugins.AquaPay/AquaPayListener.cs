@@ -30,6 +30,9 @@ public class AquaPayListener : BackgroundService
     private static readonly TimeSpan LateWindow = TimeSpan.FromHours(25);
     // Don't open a new AQUA Pay payment for an invoice about to expire.
     private static readonly TimeSpan MinRenewTime = TimeSpan.FromMinutes(2);
+    // Swap in a new AQUA Pay payment this long before the shown one closes, so a buyer never
+    // gets a link that is about to die. A payment sent to the old one before it closes still counts.
+    private static readonly TimeSpan RenewBefore = TimeSpan.FromSeconds(90);
 
     private readonly InvoiceRepository _invoiceRepository;
     private readonly StoreRepository _storeRepository;
@@ -179,9 +182,11 @@ public class AquaPayListener : BackgroundService
             _eventAggregator.Publish(new InvoiceNeedUpdateEvent(invoice.Id));
         }
 
-        // The shown AQUA Pay payment closed unpaid while the invoice is still open and unpaid:
-        // open a new one (the old one stays watched in Earlier).
-        if (current is { Status: "expired" } &&
+        // The shown AQUA Pay payment is closing unpaid while the invoice is still open and unpaid:
+        // open a new one (the old one stays watched in Earlier). AQUA Pay keeps saying "pending"
+        // after its window closes, so go by the expiry it gave when the payment was made.
+        if (current is { Status: "expired" or "pending", Acceptance: not "accepted" } &&
+            (current.Status == "expired" || ClosesSoon(details.ExpiresAt)) &&
             invoice.GetInvoiceState().Status == InvoiceStatus.New &&
             existing.Count == 0 &&
             invoice.ExpirationTime - DateTimeOffset.UtcNow > MinRenewTime)
@@ -191,6 +196,11 @@ public class AquaPayListener : BackgroundService
             await _invoiceActivator.ActivateInvoicePaymentMethod(invoice.Id, AquaPayPlugin.PaymentMethodId, true);
         }
     }
+
+    private static bool ClosesSoon(string? expiresAt) =>
+        DateTimeOffset.TryParse(expiresAt, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeUniversal, out var at) &&
+        at - DateTimeOffset.UtcNow < RenewBefore;
 
     /// <summary>AQUA Pay's status, as a BTCPay payment status; null while nothing was received.</summary>
     private static PaymentStatus? WantedStatus(AquaPayPayment payment)
