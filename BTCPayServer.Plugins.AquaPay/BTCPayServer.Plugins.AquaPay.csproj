@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <AssemblyName>BTCPayServer.Plugins.AquaPay</AssemblyName>
+        <RootNamespace>BTCPayServer.Plugins.AquaPay</RootNamespace>
+    </PropertyGroup>
+
+    <!-- Plugin specific properties -->
+    <PropertyGroup>
+        <Product>AQUA Pay</Product>
+        <Description>Accept USDT on Liquid through AQUA Pay. Payments go straight to the merchant's own AQUA wallet.</Description>
+        <Version>0.1.0</Version>
+    </PropertyGroup>
+
+    <!-- Plugin development properties -->
+    <PropertyGroup>
+        <AddRazorSupportForMvc>true</AddRazorSupportForMvc>
+        <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
+        <PreserveCompilationContext>false</PreserveCompilationContext>
+        <GenerateEmbeddedFilesManifest>true</GenerateEmbeddedFilesManifest>
+    </PropertyGroup>
+
+    <!-- Referencing BTCPayServer must not put any of its artifacts in the published plugin -->
+    <ItemDefinitionGroup>
+        <ProjectReference>
+            <Properties>StaticWebAssetsEnabled=false</Properties>
+            <Private>false</Private>
+            <ExcludeAssets>runtime;native;build;buildTransitive;contentFiles</ExcludeAssets>
+        </ProjectReference>
+    </ItemDefinitionGroup>
+
+    <ItemGroup>
+        <AdditionalFiles Include="Views\**" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\btcpayserver\BTCPayServer\BTCPayServer.csproj" />
+    </ItemGroup>
+</Project>
