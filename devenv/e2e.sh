@@ -3,7 +3,9 @@
 # stand-in AQUA Pay. Creates an admin and a store on first run, then checks:
 #   config validation · lazy activation · 0-conf accepted → Processing · paid → Settled ·
 #   AQUA Pay payment about to close → renewed · late payment to the closed one → Settled ·
-#   acceptance withdrawn → back to New · BTC / SATS / JPY invoices priced
+#   acceptance withdrawn → back to New · BTC / SATS / JPY invoices priced ·
+#   Lightning: link, paid → Settled, renewed by expiry, BTC invoice priced ·
+#   Bitcoin: link, transaction seen → Processing, paid → Settled, too small → not offered
 set -euo pipefail
 cd "$(dirname "$0")"
 B=http://127.0.0.1:14143 M=http://127.0.0.1:18787
@@ -17,9 +19,9 @@ if [ ! -s "$KEYFILE" ]; then
   chmod 600 "$KEYFILE"
 fi
 j() { curl -s -H "Authorization: token $(cat "$KEYFILE")" -H 'Content-Type: application/json' "$@"; }
-pm() { j "$B/api/v1/stores/$STORE/invoices/$1/payment-methods" | jq -c '.[] | select(.paymentMethodId=="USDT-AQUAPAY")'; }
+pm() { j "$B/api/v1/stores/$STORE/invoices/$1/payment-methods" | jq -c --arg m "${2:-USDT-AQUAPAY}" '.[] | select(.paymentMethodId==$m)'; }
 status() { j "$B/api/v1/stores/$STORE/invoices/$1" | jq -r .status; }
-activate() { j -X POST "$B/api/v1/stores/$STORE/invoices/$1/payment-methods/USDT-AQUAPAY/activate" -o /dev/null -w '%{http_code}'; }
+activate() { j -X POST "$B/api/v1/stores/$STORE/invoices/$1/payment-methods/${2:-USDT-AQUAPAY}/activate" -o /dev/null -w '%{http_code}'; }
 invoice() { j -d "{\"amount\":\"$1\",\"currency\":\"$2\"}" "$B/api/v1/stores/$STORE/invoices" | jq -r .id; }
 wait_status() { for _ in $(seq 1 15); do [ "$(status "$1")" = "$2" ] && return 0; sleep 2; done; return 1; }
 
@@ -31,8 +33,12 @@ echo "$r" | grep -q "must be https" && echo "$r" | grep -q "ak_live_" || fail "b
 ok "bad URL and key refused"
 j -X PUT -d '{"enabled":true,"config":{"apiUrl":"http://127.0.0.1:8787","secretKey":"ak_live_testkey000000000000","onlyWhenChosen":true}}' \
   $B/api/v1/stores/$STORE/payment-methods/USDT-AQUAPAY | jq -e '.enabled == true' >/dev/null || fail "config not saved"
+for m in BTC-LN-AQUAPAY BTC-CHAIN-AQUAPAY; do
+  j -X PUT -d '{"enabled":true,"config":{"apiUrl":"http://127.0.0.1:8787","secretKey":"ak_live_testkey000000000000","onlyWhenChosen":true}}' \
+    $B/api/v1/stores/$STORE/payment-methods/$m | jq -e '.enabled == true' >/dev/null || fail "$m config not saved"
+done
 j "$B/api/v1/stores/$STORE/payment-methods" | grep -q ak_live_ && fail "key returned without includeConfig"
-ok "config saved, key not returned"
+ok "config saved (USDT, Lightning, Bitcoin), key not returned"
 
 # Lazy activation, accepted, paid
 I=$(invoice 10 USD)
@@ -72,4 +78,39 @@ for c in "0.0001 BTC" "10000 SATS" "1500 JPY"; do
   [ "$(activate $I)" = 200 ] || fail "$2 invoice could not price USDT"
   ok "$1 $2 → $(pm $I | jq -r .amount) USDT"
 done
+
+# Lightning
+LN=BTC-LN-AQUAPAY
+I=$(invoice 30 USD)
+[ "$(pm $I $LN | jq -r .activated)" = false ] || fail "Lightning created before the buyer chose it"
+[ "$(activate $I $LN)" = 200 ] || fail "activate Lightning"
+pm $I $LN | jq -r .paymentLink | grep -q '^lightning:lnbc' || fail "no Lightning link: $(pm $I $LN)"
+P=$(pm $I $LN | jq -r .additionalData.paymentId)
+[ "$(pm $I | jq -r .activated)" = false ] || fail "activating Lightning also activated USDT"
+ok "Lightning activated: $P, $(pm $I $LN | jq -r .amount) BTC"
+curl -s -X POST $M/_mock/$P/pay >/dev/null; wait_status $I Settled || fail "Lightning paid did not settle"
+ok "Lightning paid → Settled"
+curl -s -X POST $M/_mock/ttl/100 >/dev/null
+I=$(invoice 12 USD); activate $I $LN >/dev/null; P1=$(pm $I $LN | jq -r .additionalData.paymentId)
+curl -s -X POST $M/_mock/ttl/600 >/dev/null
+for _ in $(seq 1 15); do P2=$(pm $I $LN | jq -r .additionalData.paymentId); [ "$P2" != "$P1" ] && break; sleep 2; done
+[ "$P2" != "$P1" ] || fail "Lightning invoice not renewed before it closed"
+ok "Lightning renewed before it closed ($P1 → $P2)"
+I=$(invoice 0.0005 BTC); [ "$(activate $I $LN)" = 200 ] || fail "BTC invoice could not price Lightning"
+[ "$(pm $I $LN | jq -r .amount)" = "0.0005" ] || fail "BTC invoice Lightning amount $(pm $I $LN | jq -r .amount)"
+ok "0.0005 BTC invoice → $(pm $I $LN | jq -r .amount) BTC over Lightning"
+
+# Bitcoin on-chain
+OC=BTC-CHAIN-AQUAPAY
+I=$(invoice 40 USD); [ "$(activate $I $OC)" = 200 ] || fail "activate Bitcoin"
+pm $I $OC | jq -r .paymentLink | grep -q '^bitcoin:bc1q' || fail "no Bitcoin link: $(pm $I $OC)"
+P=$(pm $I $OC | jq -r .additionalData.paymentId)
+ok "Bitcoin activated: $P, $(pm $I $OC | jq -r .destination)"
+curl -s -X POST $M/_mock/$P/detect >/dev/null; wait_status $I Processing || fail "seen transaction did not give Processing"
+ok "Bitcoin transaction seen → Processing"
+curl -s -X POST $M/_mock/$P/pay >/dev/null; wait_status $I Settled || fail "Bitcoin paid did not settle"
+ok "Bitcoin confirmed → Settled"
+I=$(invoice 5 USD); activate $I $OC >/dev/null
+[ "$(pm $I $OC | jq -r .activated)" != true ] || fail "Bitcoin offered below AQUA Pay's minimum"
+ok "Bitcoin below 20,000 sats → not offered"
 echo "all passed"

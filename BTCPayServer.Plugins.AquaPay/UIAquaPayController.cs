@@ -18,16 +18,16 @@ namespace BTCPayServer.Plugins.AquaPay;
 public class UIAquaPayController : Controller
 {
     private readonly StoreRepository _storeRepository;
-    private readonly AquaPayPaymentMethodHandler _handler;
+    private readonly AquaPayHandlers _handlers;
     private readonly AquaPayClient _client;
     private readonly IAuthorizationService _authorizationService;
 
-    public UIAquaPayController(StoreRepository storeRepository, AquaPayPaymentMethodHandler handler, AquaPayClient client,
+    public UIAquaPayController(StoreRepository storeRepository, AquaPayHandlers handlers, AquaPayClient client,
         IAuthorizationService authorizationService)
     {
         _authorizationService = authorizationService;
         _storeRepository = storeRepository;
-        _handler = handler;
+        _handlers = handlers;
         _client = client;
     }
 
@@ -51,7 +51,8 @@ public class UIAquaPayController : Controller
 
         if (command == "remove")
         {
-            store.SetPaymentMethodConfig(AquaPayPlugin.PaymentMethodId, null);
+            foreach (var rail in AquaPayRail.All)
+                store.SetPaymentMethodConfig(rail.PaymentMethodId, null);
             await _storeRepository.UpdateStore(store);
             TempData.SetStatusMessageModel(new StatusMessageModel
             {
@@ -96,40 +97,77 @@ public class UIAquaPayController : Controller
         {
             var back = ToViewModel(store);
             back.ApiUrl = apiUrl;
-            back.Enabled = vm.Enabled;
+            back.Usdt = vm.Usdt;
+            back.Lightning = vm.Lightning;
+            back.Bitcoin = vm.Bitcoin;
             back.OnlyWhenChosen = vm.OnlyWhenChosen;
             return View("/Views/AquaPay/Settings.cshtml", back);
         }
 
-        store.SetPaymentMethodConfig(_handler, config);
+        // One key for every rail; each rail is its own payment method, on or off.
         var blob = store.GetStoreBlob();
-        blob.SetExcluded(AquaPayPlugin.PaymentMethodId, !vm.Enabled);
+        var on = new System.Collections.Generic.List<string>();
+        foreach (var rail in AquaPayRail.All)
+        {
+            var enabled = vm.IsOn(rail);
+            store.SetPaymentMethodConfig(_handlers.For(rail), config);
+            blob.SetExcluded(rail.PaymentMethodId, !enabled);
+            if (enabled)
+                on.Add(rail.Label);
+        }
         store.SetStoreBlob(blob);
         await _storeRepository.UpdateStore(store);
         TempData.SetStatusMessageModel(new StatusMessageModel
         {
             Severity = StatusMessageModel.StatusSeverity.Success,
-            Message = vm.Enabled ? "AQUA Pay is set up. Buyers can now pay in USDT." : "AQUA Pay settings saved (USDT is off)."
+            Message = on.Count > 0
+                ? $"AQUA Pay is set up. Buyers can now pay with {string.Join(", ", on)}."
+                : "AQUA Pay settings saved (every method is off)."
         });
         return RedirectToAction(nameof(Settings), new { storeId });
     }
 
+    /// <summary>The settings saved with any rail (they are the same for all of them).</summary>
     private AquaPayConfig? GetConfig(StoreData store)
     {
-        var raw = store.GetPaymentMethodConfig(AquaPayPlugin.PaymentMethodId);
-        return raw is null ? null : _handler.ParsePaymentMethodConfig(raw);
+        foreach (var handler in _handlers.All)
+        {
+            var raw = store.GetPaymentMethodConfig(handler.PaymentMethodId);
+            if (raw is not null)
+                return handler.ParsePaymentMethodConfig(raw);
+        }
+        return null;
     }
+
+    /// <summary>
+    /// Whether the rail is on. A rail never saved is on by default, unless the store already
+    /// takes the same thing with BTCPay's own method (its Lightning node, its on-chain wallet).
+    /// </summary>
+    private static bool IsOn(StoreData store, StoreBlob blob, AquaPayRail rail)
+    {
+        if (store.GetPaymentMethodConfig(rail.PaymentMethodId) is not null)
+            return !blob.IsExcluded(rail.PaymentMethodId);
+        return !HasNative(store, blob, rail);
+    }
+
+    private static bool HasNative(StoreData store, StoreBlob blob, AquaPayRail rail) =>
+        rail.NativeEquivalent is { } native && store.GetPaymentMethodConfig(native) is not null && !blob.IsExcluded(native);
 
     private AquaPaySettingsViewModel ToViewModel(StoreData store)
     {
         var config = GetConfig(store);
         var key = config?.SecretKey;
+        var blob = store.GetStoreBlob();
         return new AquaPaySettingsViewModel
         {
             Configured = config is not null,
             ApiUrl = config?.ApiUrl ?? AquaPayConfig.DefaultApiUrl,
             OnlyWhenChosen = config?.OnlyWhenChosen ?? true,
-            Enabled = config is not null && !store.GetStoreBlob().IsExcluded(AquaPayPlugin.PaymentMethodId),
+            Usdt = IsOn(store, blob, AquaPayRail.Usdt),
+            Lightning = IsOn(store, blob, AquaPayRail.Lightning),
+            Bitcoin = IsOn(store, blob, AquaPayRail.Bitcoin),
+            HasOwnLightning = HasNative(store, blob, AquaPayRail.Lightning),
+            HasOwnBitcoin = HasNative(store, blob, AquaPayRail.Bitcoin),
             SavedKeyHint = string.IsNullOrEmpty(key) || key.Length < 12 ? null : "ak_live_…" + key[^4..]
         };
     }
@@ -138,12 +176,20 @@ public class UIAquaPayController : Controller
 public class AquaPaySettingsViewModel
 {
     public bool Configured { get; set; }
-    public bool Enabled { get; set; } = true;
+    public bool Usdt { get; set; } = true;
+    public bool Lightning { get; set; } = true;
+    public bool Bitcoin { get; set; } = true;
+    /// <summary>The store already takes Lightning or on-chain Bitcoin with BTCPay's own methods.</summary>
+    public bool HasOwnLightning { get; set; }
+    public bool HasOwnBitcoin { get; set; }
+
+    public bool IsOn(AquaPayRail rail) =>
+        rail == AquaPayRail.Usdt ? Usdt : rail == AquaPayRail.Lightning ? Lightning : Bitcoin;
     [Display(Name = "Secret key")]
     public string? SecretKey { get; set; }
     public string? SavedKeyHint { get; set; }
     [Display(Name = "AQUA Pay URL")]
     public string? ApiUrl { get; set; }
-    [Display(Name = "Create the AQUA Pay payment only when the buyer picks USDT")]
+    [Display(Name = "Create the AQUA Pay payment only when the buyer picks the method")]
     public bool OnlyWhenChosen { get; set; } = true;
 }

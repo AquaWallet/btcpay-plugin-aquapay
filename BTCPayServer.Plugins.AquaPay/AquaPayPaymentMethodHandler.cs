@@ -12,32 +12,37 @@ using Newtonsoft.Json.Linq;
 namespace BTCPayServer.Plugins.AquaPay;
 
 /// <summary>
-/// USDT on Liquid through AQUA Pay. Each activated prompt is one AQUA Pay payment, created
-/// with the store's secret key for the amount still due; the buyer pays the USDT address and
-/// amount AQUA Pay gives, and <see cref="AquaPayListener"/> records the payment once AQUA Pay
-/// reports it.
+/// One AQUA Pay rail (USDT, Lightning or Bitcoin). Each activated prompt is one AQUA Pay
+/// payment, created with the store's secret key for the amount still due; the buyer pays the
+/// address, invoice and amount AQUA Pay gives, and <see cref="AquaPayListener"/> records the
+/// payment once AQUA Pay reports it.
 /// </summary>
 public class AquaPayPaymentMethodHandler : IPaymentMethodHandler
 {
     private static readonly TimeSpan CreateTimeout = TimeSpan.FromSeconds(20);
     private readonly AquaPayClient _client;
 
-    public AquaPayPaymentMethodHandler(AquaPayClient client)
+    public AquaPayPaymentMethodHandler(AquaPayRail rail, AquaPayClient client)
     {
+        Rail = rail;
         _client = client;
     }
 
-    public PaymentMethodId PaymentMethodId => AquaPayPlugin.PaymentMethodId;
+    public AquaPayRail Rail { get; }
+    public PaymentMethodId PaymentMethodId => Rail.PaymentMethodId;
     public JsonSerializer Serializer { get; } = BlobSerializer.CreateSerializer().Serializer;
 
     public Task BeforeFetchingRates(PaymentMethodContext context)
     {
-        context.Prompt.Currency = AquaPayPlugin.Currency;
-        // AQUA Pay prices USDT in whole cents.
-        context.Prompt.Divisibility = 2;
+        context.Prompt.Currency = Rail.Currency;
+        // AQUA Pay prices USDT in whole cents, Bitcoin in sats.
+        context.Prompt.Divisibility = Rail.Divisibility;
         context.Prompt.PaymentMethodFee = 0m;
+        // AQUA Pay takes amounts in fiat: a BTC amount is sent as USD.
+        if (Rail.PricedInBtc)
+            context.RequiredRates.Add(new BTCPayServer.Rating.CurrencyPair("BTC", "USD"));
 
-        // A new invoice (no USDT prompt yet): wait until the buyer picks USDT, so an invoice
+        // A new invoice (no prompt yet): wait until the buyer picks this method, so an invoice
         // paid another way never creates an AQUA Pay payment. Activation goes through
         // InvoiceActivator, where the invoice already has the inactive prompt.
         var config = ParsePaymentMethodConfig(context.PaymentMethodConfig);
@@ -67,6 +72,17 @@ public class AquaPayPaymentMethodHandler : IPaymentMethodHandler
             previous = ParsePaymentPromptDetails(oldDetails);
         var earlier = previous?.All().Where(p => !string.IsNullOrEmpty(p.PaymentId)).ToList() ?? new();
 
+        decimal amountUsd = due;
+        if (Rail.PricedInBtc)
+        {
+            if (!invoice.TryGetRate(new BTCPayServer.Rating.CurrencyPair("BTC", "USD"), out var btcUsd) || btcUsd <= 0m)
+                throw new PaymentMethodUnavailableException("No BTC_USD rate to price the AQUA Pay payment");
+            amountUsd = due * btcUsd;
+        }
+        amountUsd = Math.Round(amountUsd, 2, MidpointRounding.AwayFromZero);
+        if (amountUsd < 0.01m)
+            throw new PaymentMethodUnavailableException("The amount due is below one cent");
+
         var metadata = new JObject
         {
             ["btcpay_invoice_id"] = invoice.Id,
@@ -76,15 +92,30 @@ public class AquaPayPaymentMethodHandler : IPaymentMethodHandler
             metadata["btcpay_order_id"] = invoice.Metadata.OrderId;
 
         // Same key for a retry of the same activation, a new one for each renewal.
-        var idempotencyKey = $"btcpay-{invoice.Id}-{earlier.Count}";
+        var idempotencyKey = $"{Rail.IdempotencyPrefix}{invoice.Id}-{earlier.Count}";
 
         AquaPayPayment payment;
         using (var cts = new CancellationTokenSource(CreateTimeout))
         {
             try
             {
-                payment = await _client.CreatePayment(config, due, invoice.Id, invoice.Metadata.ItemDesc,
+                payment = await _client.CreatePayment(config, amountUsd, invoice.Id, invoice.Metadata.ItemDesc,
                     metadata, idempotencyKey, cts.Token);
+                if (Rail == AquaPayRail.Bitcoin)
+                {
+                    // AQUA Pay gives a payment a Bitcoin address only when it will be shown.
+                    var btc = await _client.AllocateBitcoin(config, payment.PaymentId, cts.Token);
+                    payment.BtcAddress = btc.BtcAddress;
+                    payment.BtcBip21Uri = btc.BtcBip21Uri;
+                    payment.BtcAmountSat = btc.BtcAmountSat;
+                    payment.BtcWindowEndsAt = btc.BtcWindowEndsAt;
+                }
+            }
+            catch (AquaPayException ex) when (Rail == AquaPayRail.Bitcoin && ex.Code is "bitcoin_not_available")
+            {
+                throw new PaymentMethodUnavailableException(
+                    "AQUA Pay offers no Bitcoin for this payment. Bitcoin needs the store's AQUA wallet linked with its " +
+                    "Bitcoin account, and an amount between 20,000 and 10,000,000 sats");
             }
             catch (AquaPayException ex)
             {
@@ -100,30 +131,33 @@ public class AquaPayPaymentMethodHandler : IPaymentMethodHandler
             }
         }
 
-        if (!payment.Methods.Contains("usdt") || string.IsNullOrEmpty(payment.UsdtBip21Uri) ||
-            string.IsNullOrEmpty(payment.LiquidAddress))
+        var (destination, link, amount, expiresAt) = Rail.Target(payment);
+        if (string.IsNullOrEmpty(destination) || string.IsNullOrEmpty(link) ||
+            (Rail != AquaPayRail.Bitcoin && !payment.Methods.Contains(Rail.Key)))
         {
-            throw new PaymentMethodUnavailableException(
-                "AQUA Pay offered no USDT for this payment. Turn USDT on for the store in AQUA Pay, " +
-                "or the amount is above AQUA Pay's USDT maximum");
+            throw new PaymentMethodUnavailableException(Rail == AquaPayRail.Usdt
+                ? "AQUA Pay offered no USDT for this payment. Turn USDT on for the store in AQUA Pay, " +
+                  "or the amount is above AQUA Pay's USDT maximum"
+                : $"AQUA Pay offered no {Rail.Label} for this payment");
         }
 
         var details = new AquaPayPromptDetails
         {
             PaymentId = payment.PaymentId,
-            Address = payment.LiquidAddress,
+            Address = destination,
             CheckoutUrl = payment.CheckoutUrl,
-            Bip21 = payment.UsdtBip21Uri,
-            UsdtAmount = payment.UsdtAmount,
+            Bip21 = link,
+            UsdtAmount = Rail == AquaPayRail.Usdt ? amount : null,
+            AmountSats = Rail == AquaPayRail.Usdt ? null : amount,
             RequestedAmount = due,
-            ExpiresAt = payment.ExpiresAt,
+            ExpiresAt = expiresAt,
             Earlier = earlier
         };
-        context.Prompt.Destination = payment.LiquidAddress;
+        context.Prompt.Destination = destination;
         context.Prompt.Details = JObject.FromObject(details, Serializer);
-        context.TrackedDestinations.Add(payment.LiquidAddress);
+        context.TrackedDestinations.Add(destination);
         context.AdditionalSearchTerms.Add(payment.PaymentId);
-        context.Logs.Write($"AQUA Pay payment {payment.PaymentId}: {payment.UsdtAmount} USDT to {payment.LiquidAddress}",
+        context.Logs.Write($"AQUA Pay payment {payment.PaymentId}: {amount} {(Rail == AquaPayRail.Usdt ? "USDT" : "sats")} by {Rail.Label}",
             InvoiceEventData.EventSeverity.Info);
     }
 

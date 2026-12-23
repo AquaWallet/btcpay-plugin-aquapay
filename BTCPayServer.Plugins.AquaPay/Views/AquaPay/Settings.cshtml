@@ -1,25 +1,25 @@
 @using BTCPayServer.Abstractions.Models
 @model AquaPaySettingsViewModel
 @{
-    ViewData.SetLayoutModel(new LayoutModel("AquaPay", "USDT via AQUA Pay"));
+    ViewData.SetLayoutModel(new LayoutModel("AquaPay", "AQUA Pay"));
     Layout = "_Layout";
 }
 
 <partial name="_StatusMessage" />
 
 <div class="sticky-header">
-    <h2>USDT via AQUA Pay</h2>
+    <h2>AQUA Pay</h2>
 </div>
 
 <div class="row">
     <div class="col-xl-8 col-xxl-constrain">
         <p>
-            Take USDT on Liquid at checkout. Buyers pay with any Liquid wallet, and the money goes
-            straight to the AQUA wallet linked to your AQUA Pay store; neither BTCPay Server nor
-            AQUA Pay holds it.
+            Take USDT on Liquid, Lightning and Bitcoin at checkout. The money goes straight to the
+            AQUA wallet linked to your AQUA Pay store; neither BTCPay Server nor AQUA Pay holds it.
+            You don't need a Lightning node or a Bitcoin wallet of your own.
         </p>
         <ol class="mb-4">
-            <li>In AQUA Pay, turn <strong>USDT</strong> on for your store.</li>
+            <li>In AQUA Pay, link your AQUA wallet and turn on the methods you want (USDT, Lightning, Bitcoin) for your store.</li>
             <li>Copy your <strong>secret key</strong> (ak_live_…) from AQUA Pay's developer settings and paste it below.</li>
         </ol>
 
@@ -36,9 +36,32 @@
                 <span asp-validation-for="SecretKey" class="text-danger"></span>
             </div>
 
+            <h5 class="mt-4 mb-3">Offer at checkout</h5>
             <div class="form-group form-check">
-                <input asp-for="Enabled" type="checkbox" class="form-check-input" />
-                <label asp-for="Enabled" class="form-check-label">Offer USDT at checkout</label>
+                <input asp-for="Usdt" type="checkbox" class="form-check-input" />
+                <label asp-for="Usdt" class="form-check-label">USDT (Liquid)</label>
+            </div>
+            <div class="form-group form-check">
+                <input asp-for="Lightning" type="checkbox" class="form-check-input" />
+                <label asp-for="Lightning" class="form-check-label">Lightning</label>
+                <div class="form-text">
+                    Paid over Lightning, received in AQUA as Liquid bitcoin (L-BTC), after AQUA Pay's swap fee.
+                    @if (Model.HasOwnLightning)
+                    {
+                        <span class="d-block mt-1"><strong>This store already takes Lightning with its own node</strong>, so this starts off; turning it on shows buyers two Lightning options.</span>
+                    }
+                </div>
+            </div>
+            <div class="form-group form-check">
+                <input asp-for="Bitcoin" type="checkbox" class="form-check-input" />
+                <label asp-for="Bitcoin" class="form-check-label">Bitcoin (on-chain)</label>
+                <div class="form-text">
+                    Paid to the Bitcoin account of your AQUA wallet, settled after the confirmations set in AQUA Pay. Offered for 20,000 to 10,000,000 sats.
+                    @if (Model.HasOwnBitcoin)
+                    {
+                        <span class="d-block mt-1"><strong>This store already takes on-chain Bitcoin with its own wallet</strong>, so this starts off; turning it on shows buyers two Bitcoin options.</span>
+                    }
+                </div>
             </div>
 
             <div class="form-group form-check">
@@ -47,7 +70,8 @@
                 <div class="form-text">
                     Recommended. Invoices paid another way then never create an AQUA Pay payment.
                     If your own front end shows payment details through the Greenfield API, it must
-                    activate the <code>USDT-AQUAPAY</code> payment method before reading them.
+                    activate the payment method (<code>USDT-AQUAPAY</code>, <code>BTC-LN-AQUAPAY</code>,
+                    <code>BTC-CHAIN-AQUAPAY</code>) before reading them.
                 </div>
             </div>
 

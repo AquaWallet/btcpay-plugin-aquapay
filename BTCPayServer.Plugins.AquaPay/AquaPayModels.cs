@@ -18,27 +18,32 @@ public class AquaPayConfig
     public string? SecretKey { get; set; }
 
     /// <summary>
-    /// Create the AQUA Pay payment only when the buyer picks USDT (or a client activates it
+    /// Create the AQUA Pay payment only when the buyer picks this method (or a client activates it
     /// through the Greenfield API). When false, every invoice creates an AQUA Pay payment up front.
     /// </summary>
     public bool OnlyWhenChosen { get; set; } = true;
 }
 
 /// <summary>
-/// What an invoice's USDT prompt holds: the AQUA Pay payment it shows now, and any earlier
+/// What an invoice's AQUA Pay prompt holds: the AQUA Pay payment it shows now, and any earlier
 /// ones (an AQUA Pay payment closes after 10 minutes and is replaced while the invoice is open;
 /// a late payment to an earlier one is still credited).
 /// </summary>
 public class AquaPayPromptDetails
 {
     public string PaymentId { get; set; } = "";
-    /// <summary>The Liquid address AQUA Pay gave for this payment.</summary>
+    /// <summary>Where the buyer pays: the Liquid or Bitcoin address, or the Lightning invoice.</summary>
     public string? Address { get; set; }
     public string? CheckoutUrl { get; set; }
     public string? Bip21 { get; set; }
     /// <summary>What AQUA Pay asks the buyer to send, in USDT.</summary>
     public string? UsdtAmount { get; set; }
-    /// <summary>The amount this plugin asked AQUA Pay for, in USD (1 USDT = 1 USD).</summary>
+    /// <summary>What AQUA Pay asks the buyer to send, in sats (Lightning and Bitcoin).</summary>
+    public string? AmountSats { get; set; }
+    /// <summary>
+    /// The amount due this payment covers, in the prompt's currency (USDT, or BTC); recorded
+    /// as the payment once AQUA Pay says it is paid.
+    /// </summary>
     [JsonConverter(typeof(BTCPayServer.JsonConverters.NumericStringJsonConverter))]
     public decimal RequestedAmount { get; set; }
     /// <summary>When AQUA Pay closes the payment, as AQUA Pay gave it (ISO 8601).</summary>
@@ -69,6 +74,7 @@ public class AquaPayPaymentData
     public string? Acceptance { get; set; }
     public string? AcceptedTxid { get; set; }
     public string? UsdtAmount { get; set; }
+    public string? Txid { get; set; }
 }
 
 /// <summary>The fields of an AQUA Pay payment object this plugin reads.</summary>
@@ -86,4 +92,21 @@ public class AquaPayPayment
     [JsonProperty("acceptance")] public string? Acceptance { get; set; }
     [JsonProperty("accepted_txid")] public string? AcceptedTxid { get; set; }
     [JsonProperty("accepted_asset")] public string? AcceptedAsset { get; set; }
+    [JsonProperty("lightning_invoice")] public string? LightningInvoice { get; set; }
+    [JsonProperty("amount_sats")] public long? AmountSats { get; set; }
+    [JsonProperty("btc_address")] public string? BtcAddress { get; set; }
+    [JsonProperty("btc_bip21_uri")] public string? BtcBip21Uri { get; set; }
+    [JsonProperty("btc_amount_sat")] public long? BtcAmountSat { get; set; }
+    [JsonProperty("btc_window_ends_at")] public string? BtcWindowEndsAt { get; set; }
+    [JsonProperty("btc_stage")] public string? BtcStage { get; set; }
+    [JsonProperty("btc_txid")] public string? BtcTxid { get; set; }
+}
+
+/// <summary>The answer to POST /payments/:id/bitcoin.</summary>
+public class AquaPayBitcoinAllocation
+{
+    [JsonProperty("btc_address")] public string? BtcAddress { get; set; }
+    [JsonProperty("btc_bip21_uri")] public string? BtcBip21Uri { get; set; }
+    [JsonProperty("btc_amount_sat")] public long? BtcAmountSat { get; set; }
+    [JsonProperty("btc_window_ends_at")] public string? BtcWindowEndsAt { get; set; }
 }

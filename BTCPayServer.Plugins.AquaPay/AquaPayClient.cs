@@ -72,6 +72,11 @@ public class AquaPayClient
     public Task<AquaPayPayment> GetPayment(AquaPayConfig config, string paymentId, CancellationToken cancellationToken)
         => Send<AquaPayPayment>(config, HttpMethod.Get, "payments/" + Uri.EscapeDataString(paymentId), null, null, cancellationToken);
 
+    /// <summary>Gives the payment its Bitcoin address (AQUA Pay allocates one only when it will be shown).</summary>
+    public Task<AquaPayBitcoinAllocation> AllocateBitcoin(AquaPayConfig config, string paymentId, CancellationToken cancellationToken)
+        => Send<AquaPayBitcoinAllocation>(config, HttpMethod.Post, "payments/" + Uri.EscapeDataString(paymentId) + "/bitcoin",
+            new JObject(), null, cancellationToken);
+
     /// <summary>Checks the key works with the payments API (read only; creates nothing).</summary>
     public Task CheckKey(AquaPayConfig config, CancellationToken cancellationToken)
         => Send<JToken>(config, HttpMethod.Get, "payments/list?limit=1", null, null, cancellationToken);

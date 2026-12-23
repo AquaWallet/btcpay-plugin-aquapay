@@ -9,8 +9,8 @@
     <!-- Plugin specific properties -->
     <PropertyGroup>
         <Product>AQUA Pay</Product>
-        <Description>Accept USDT on Liquid through AQUA Pay. Payments go straight to the merchant's own AQUA wallet.</Description>
-        <Version>0.1.0</Version>
+        <Description>Accept USDT on Liquid, Lightning and Bitcoin through AQUA Pay. Payments go straight to the merchant's own AQUA wallet.</Description>
+        <Version>0.2.0</Version>
     </PropertyGroup>
 
     <!-- Plugin development properties -->

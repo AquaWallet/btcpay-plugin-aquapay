@@ -6,9 +6,9 @@
     var store = Context.GetStoreData();
     var isActive = ViewContext.RouteData.Values.TryGetValue("Controller", out var controller) &&
                    string.Equals(controller?.ToString(), "UIAquaPay", StringComparison.OrdinalIgnoreCase);
-    var enabled = store is not null &&
-                  store.GetPaymentMethodConfig(AquaPayPlugin.PaymentMethodId) is not null &&
-                  !store.GetStoreBlob().IsExcluded(AquaPayPlugin.PaymentMethodId);
+    var blob = store?.GetStoreBlob();
+    var enabled = store is not null && AquaPayRail.All.Any(r =>
+                  store.GetPaymentMethodConfig(r.PaymentMethodId) is not null && !blob!.IsExcluded(r.PaymentMethodId));
 }
 @if (!string.IsNullOrEmpty(storeId))
 {
@@ -16,7 +16,7 @@
         <a class="nav-link @(isActive ? "active" : "")"
            asp-controller="UIAquaPay" asp-action="Settings" asp-route-storeId="@storeId">
             <span class="me-2 btcpay-status btcpay-status--@(enabled ? "enabled" : "pending")"></span>
-            <span>USDT (AQUA Pay)</span>
+            <span>AQUA Pay</span>
         </a>
     </li>
 }

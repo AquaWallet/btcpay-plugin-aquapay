@@ -11,10 +11,30 @@ using Microsoft.Extensions.Hosting;
 
 namespace BTCPayServer.Plugins.AquaPay;
 
+/// <summary>The handler and payment link of each rail, made once.</summary>
+public class AquaPayHandlers
+{
+    private readonly System.Collections.Generic.Dictionary<AquaPayRail, AquaPayPaymentMethodHandler> _handlers = new();
+    private readonly System.Collections.Generic.Dictionary<AquaPayRail, AquaPayPaymentLinkExtension> _links = new();
+
+    public AquaPayHandlers(AquaPayClient client)
+    {
+        foreach (var rail in AquaPayRail.All)
+        {
+            _handlers[rail] = new AquaPayPaymentMethodHandler(rail, client);
+            _links[rail] = new AquaPayPaymentLinkExtension(_handlers[rail]);
+        }
+    }
+
+    public AquaPayPaymentMethodHandler For(AquaPayRail rail) => _handlers[rail];
+    public AquaPayPaymentLinkExtension LinkFor(AquaPayRail rail) => _links[rail];
+    public System.Collections.Generic.IEnumerable<AquaPayPaymentMethodHandler> All => _handlers.Values;
+}
+
 public class AquaPayPlugin : BaseBTCPayServerPlugin
 {
-    /// <summary>The payment method: USDT on Liquid, through AQUA Pay.</summary>
-    public static readonly PaymentMethodId PaymentMethodId = new("USDT-AQUAPAY");
+    /// <summary>The USDT payment method (the plugin's first; the other rails are in <see cref="AquaPayRail"/>).</summary>
+    public static readonly PaymentMethodId PaymentMethodId = AquaPayRail.Usdt.PaymentMethodId;
     public const string Currency = "USDT";
 
     public override IBTCPayServerPlugin.PluginDependency[] Dependencies { get; } =
@@ -27,12 +47,15 @@ public class AquaPayPlugin : BaseBTCPayServerPlugin
         services.AddHttpClient(AquaPayClient.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(30));
         services.AddSingleton<AquaPayClient>();
 
-        services.AddSingleton<AquaPayPaymentMethodHandler>();
-        services.AddSingleton<IPaymentMethodHandler>(p => p.GetRequiredService<AquaPayPaymentMethodHandler>());
-        services.AddSingleton<AquaPayPaymentLinkExtension>();
-        services.AddSingleton<IPaymentLinkExtension>(p => p.GetRequiredService<AquaPayPaymentLinkExtension>());
-        services.AddSingleton<ICheckoutModelExtension, AquaPayCheckoutModelExtension>();
-        services.AddDefaultPrettyName(PaymentMethodId, "USDT (Liquid) via AQUA Pay");
+        services.AddSingleton<AquaPayHandlers>();
+        foreach (var rail in AquaPayRail.All)
+        {
+            services.AddSingleton<IPaymentMethodHandler>(p => p.GetRequiredService<AquaPayHandlers>().For(rail));
+            services.AddSingleton<IPaymentLinkExtension>(p => p.GetRequiredService<AquaPayHandlers>().LinkFor(rail));
+            services.AddSingleton<ICheckoutModelExtension>(p =>
+                new AquaPayCheckoutModelExtension(rail, p.GetRequiredService<AquaPayHandlers>().LinkFor(rail)));
+            services.AddDefaultPrettyName(rail.PaymentMethodId, rail.PrettyName);
+        }
 
         // USDT is priced 1:1 with the US dollar, as AQUA Pay prices it; any other currency
         // goes through BTC, as AQUA Pay converts it.
