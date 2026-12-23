@@ -1,14 +1,17 @@
 # Local BTCPay Server with the AQUA Pay plugin and a stand-in AQUA Pay API (mock-aquapay.mjs).
 # Everything binds to 127.0.0.1. bitcoind never connects to peers; maxtipage makes the genesis
 # tip count as "synced", so BTCPay creates invoices without downloading the chain.
-# The mock shares the btcpay container's network, so the plugin reaches it at http://127.0.0.1:8787
-# (the plugin allows plain http only to a loopback host).
+# btcpay and the mock run on the host network, bound to 127.0.0.1 only, so the plugin can also
+# reach a local AQUA Pay on the host's loopback (e.g. http://127.0.0.1:3998). The mock is at
+# http://127.0.0.1:8787 (the plugin allows plain http only to a loopback host). postgres and
+# nbxplorer are published to 127.0.0.1 for btcpay to reach.
 name: btcpay-aquapay
 services:
   postgres:
     image: postgres:18.1
     environment:
       POSTGRES_HOST_AUTH_METHOD: trust
+    ports: ["127.0.0.1:15432:5432"]
     volumes: [pg:/var/lib/postgresql]
 
   bitcoind:
@@ -41,6 +44,7 @@ services:
       NBXPLORER_BIND: 0.0.0.0:32838
       NBXPLORER_POSTGRES: User ID=postgres;Host=postgres;Port=5432;Database=nbxplorer
       NBXPLORER_NOAUTH: 1
+    ports: ["127.0.0.1:32838:32838"]
     depends_on: [bitcoind, postgres]
 
   btcpay:
@@ -48,13 +52,13 @@ services:
     environment:
       BTCPAY_NETWORK: mainnet
       BTCPAY_CHAINS: btc
-      BTCPAY_BIND: 0.0.0.0:49392
-      BTCPAY_BTCEXPLORERURL: http://nbxplorer:32838/
-      BTCPAY_POSTGRES: User ID=postgres;Host=postgres;Port=5432;Database=btcpay
-      BTCPAY_EXPLORERPOSTGRES: User ID=postgres;Host=postgres;Port=5432;Database=nbxplorer
+      BTCPAY_BIND: 127.0.0.1:14143
+      BTCPAY_BTCEXPLORERURL: http://127.0.0.1:32838/
+      BTCPAY_POSTGRES: User ID=postgres;Host=127.0.0.1;Port=15432;Database=btcpay
+      BTCPAY_EXPLORERPOSTGRES: User ID=postgres;Host=127.0.0.1;Port=15432;Database=nbxplorer
       BTCPAY_PLUGINDIR: /plugins
       BTCPAY_DEBUGLOG: /datadir/debug.log
-    ports: ["127.0.0.1:14143:49392", "127.0.0.1:18787:8787"]
+    network_mode: host
     volumes:
       - ./plugins:/plugins
       - btcpay:/datadir
@@ -62,7 +66,7 @@ services:
 
   mock-aquapay:
     image: node:22-alpine
-    network_mode: "service:btcpay"
+    network_mode: host
     environment:
       MOCK_TTL_S: "${MOCK_TTL_S:-600}"
     volumes: ["./mock-aquapay.mjs:/mock.mjs:ro"]

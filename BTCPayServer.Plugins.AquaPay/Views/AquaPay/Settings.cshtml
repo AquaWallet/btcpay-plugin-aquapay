@@ -18,22 +18,54 @@
             AQUA wallet linked to your AQUA Pay store; neither BTCPay Server nor AQUA Pay holds it.
             You don't need a Lightning node or a Bitcoin wallet of your own.
         </p>
-        <ol class="mb-4">
-            <li>In AQUA Pay, link your AQUA wallet and turn on the methods you want (USDT, Lightning, Bitcoin) for your store.</li>
-            <li>Copy your <strong>secret key</strong> (ak_live_…) from AQUA Pay's developer settings and paste it below.</li>
-        </ol>
-
         @if (!ViewContext.ModelState.IsValid)
         {
             <div asp-validation-summary="ModelOnly" class="text-danger"></div>
         }
 
         <form method="post" asp-action="Settings" asp-route-storeId="@Context.GetRouteValue("storeId")">
-            <div class="form-group">
-                <label asp-for="SecretKey" class="form-label"></label>
-                <input asp-for="SecretKey" type="password" autocomplete="off" class="form-control"
-                       placeholder="@(Model.SavedKeyHint is null ? "ak_live_..." : $"Saved: {Model.SavedKeyHint}. Leave empty to keep it.")" value="" />
-                <span asp-validation-for="SecretKey" class="text-danger"></span>
+            <div class="border rounded p-3 mb-4" id="AquaPayStatus">
+                @if (!Model.Configured)
+                {
+                    <p class="mb-3">
+                        Connect your AQUA Pay store. You'll sign in or sign up on AQUA Pay, link your AQUA wallet by
+                        scanning a QR code with the AQUA app, turn on the methods you want and approve this server,
+                        then come straight back here.
+                    </p>
+                    <button type="submit" name="command" value="connect" class="btn btn-primary" id="AquaPayConnect">Connect AQUA Pay</button>
+                }
+                else
+                {
+                    var missing = Model.Missing().ToList();
+                    @if (Model.StatusProblem is not null)
+                    {
+                        <p class="mb-2"><span class="btcpay-status btcpay-status--disabled me-2"></span><strong>Not working.</strong> @Model.StatusProblem</p>
+                    }
+                    else if (Model.Status is { } st)
+                    {
+                        <p class="mb-2">
+                            <span class="btcpay-status btcpay-status--@(missing.Count == 0 ? "enabled" : "pending") me-2"></span>
+                            <strong>Connected@(string.IsNullOrEmpty(st.StoreName) ? "" : $" to {st.StoreName}")</strong>
+                            · @(st.WalletConnected ? "wallet linked" : "no wallet linked")
+                            · USDT @(st.Methods.Usdt ? "on" : "off")
+                            · Lightning @(st.Methods.Lightning ? "on" : "off")
+                            · Bitcoin @(st.Methods.Bitcoin ? "on" : "off")
+                        </p>
+                        @if (missing.Count > 0)
+                        {
+                            <p class="mb-2 text-warning">
+                                Still to do in AQUA Pay: @string.Join("; ", missing).
+                                <a href="@Model.AquaPayDashboardUrl" target="_blank" rel="noreferrer noopener">Open AQUA Pay</a>
+                            </p>
+                        }
+                    }
+                    else if (Model.KeyWorks)
+                    {
+                        <p class="mb-2"><span class="btcpay-status btcpay-status--enabled me-2"></span><strong>Connected.</strong> AQUA Pay accepts this store's key.</p>
+                    }
+                    <button type="submit" name="command" value="connect" class="btn btn-secondary btn-sm" id="AquaPayReconnect">Reconnect</button>
+                    <button type="submit" name="command" value="remove" class="btn btn-outline-danger btn-sm ms-2" id="AquaPayDisconnect">Disconnect</button>
+                }
             </div>
 
             <h5 class="mt-4 mb-3">Offer at checkout</h5>
@@ -75,8 +107,15 @@
                 </div>
             </div>
 
-            <details class="mb-4">
-                <summary>Advanced</summary>
+            <details class="mb-4" @(ViewContext.ModelState.ContainsKey(nameof(Model.SecretKey)) && !ViewContext.ModelState.IsValid ? "open" : "")>
+                <summary>Advanced: paste a key</summary>
+                <div class="form-group mt-3">
+                    <label asp-for="SecretKey" class="form-label"></label>
+                    <input asp-for="SecretKey" type="password" autocomplete="off" class="form-control"
+                           placeholder="@(Model.SavedKeyHint is null ? "ak_live_..." : $"Saved: {Model.SavedKeyHint}. Leave empty to keep it.")" value="" />
+                    <span asp-validation-for="SecretKey" class="text-danger"></span>
+                    <div class="form-text">Instead of connecting, you can copy a secret key from AQUA Pay (Developer) and paste it here, then Save.</div>
+                </div>
                 <div class="form-group mt-3">
                     <label asp-for="ApiUrl" class="form-label"></label>
                     <input asp-for="ApiUrl" class="form-control" />
@@ -85,11 +124,7 @@
                 </div>
             </details>
 
-            <button type="submit" name="command" value="save" class="btn btn-primary">Save</button>
-            @if (Model.Configured)
-            {
-                <button type="submit" name="command" value="remove" class="btn btn-outline-danger ms-2">Remove</button>
-            }
+            <button type="submit" name="command" value="save" class="btn @(Model.Configured ? "btn-primary" : "btn-outline-primary")" id="AquaPaySave">Save</button>
         </form>
     </div>
 </div>

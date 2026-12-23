@@ -110,3 +110,28 @@ public class AquaPayBitcoinAllocation
     [JsonProperty("btc_amount_sat")] public long? BtcAmountSat { get; set; }
     [JsonProperty("btc_window_ends_at")] public string? BtcWindowEndsAt { get; set; }
 }
+
+/// <summary>GET /api/v1/store/status: what the store has set up in AQUA Pay.</summary>
+public class AquaPayStoreStatus
+{
+    [JsonProperty("store_name")] public string? StoreName { get; set; }
+    [JsonProperty("wallet_connected")] public bool WalletConnected { get; set; }
+    [JsonProperty("methods")] public AquaPayStoreMethods Methods { get; set; } = new();
+    [JsonProperty("plan")] public string? Plan { get; set; }
+    [JsonProperty("rest_api_allowed")] public bool? RestApiAllowed { get; set; }
+}
+
+public class AquaPayStoreMethods
+{
+    [JsonProperty("usdt")] public bool Usdt { get; set; }
+    [JsonProperty("lightning")] public bool Lightning { get; set; }
+    [JsonProperty("liquid")] public bool Liquid { get; set; }
+    [JsonProperty("bitcoin")] public bool Bitcoin { get; set; }
+}
+
+/// <summary>POST /api/v1/connect/btcpay/token: the key a connect code was swapped for.</summary>
+public class AquaPayConnectToken
+{
+    [JsonProperty("secret_key")] public string? SecretKey { get; set; }
+    [JsonProperty("store_name")] public string? StoreName { get; set; }
+}

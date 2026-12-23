@@ -13,11 +13,24 @@ Bitcoin wallet of their own.
 
 ## Setup
 
-1. In AQUA Pay, link your AQUA wallet, turn on the methods you want for the store, and copy
-   the store's **secret key** (`ak_live_…`). A secret key needs AQUA Pay's Business plan.
-2. In BTCPay Server, go to Server Settings → Plugins, install **AQUA Pay**, and restart.
-3. Open your store → Wallets → **AQUA Pay**, paste the secret key, tick the methods to offer,
-   and save. BTCPay checks the key with AQUA Pay before saving it.
+1. In BTCPay Server, go to Server Settings → Plugins, install **AQUA Pay**, and restart.
+2. Open your store → Wallets → **AQUA Pay** and press **Connect AQUA Pay**. On AQUA Pay you sign
+   in or sign up, link your AQUA wallet by scanning a QR code with the AQUA app, turn on the
+   methods you want, and approve this server. You come straight back to BTCPay, connected.
+3. Tick the methods to offer at checkout and save.
+
+The settings page then shows what AQUA Pay has set up ("Connected to <store> · wallet linked ·
+USDT on · …") and anything still to do there. **Reconnect** gets a fresh key; **Disconnect**
+removes it from BTCPay (revoke it in AQUA Pay under Developer too).
+
+How the connection works: the plugin sends the merchant to `/connect/btcpay` with its callback
+URL and a random `state`, kept in an encrypted cookie bound to the store, the user and the
+AQUA Pay URL (30 minutes, one use). AQUA Pay sends back a one-time code, never a key; the
+BTCPay server swaps it for a secret key directly with AQUA Pay
+(`POST /api/v1/connect/btcpay/token`). The status comes from `GET /api/v1/store/status`.
+An AQUA Pay without these endpoints still works with a pasted key: open **Advanced: paste a
+key**, paste the store's secret key (`ak_live_…`, from AQUA Pay → Developer; it needs the
+Business plan), and save. BTCPay checks a key with AQUA Pay before saving it.
 
 USDT is on by default. Lightning and Bitcoin are on by default too, except in a store that
 already takes them with BTCPay's own Lightning node or on-chain wallet: there they start off,
@@ -86,7 +99,10 @@ docker compose up -d
 ./e2e.sh                # end-to-end checks
 ```
 
-BTCPay is at http://127.0.0.1:14143 (dev@example.com / DevPass123!).
+BTCPay is at http://127.0.0.1:14143 (dev@example.com / DevPass123!), and the stand-in AQUA Pay at
+http://127.0.0.1:8787. Both run on the host network bound to 127.0.0.1, so a store can also be
+pointed (by an admin, under Advanced) at a real AQUA Pay running locally, e.g.
+http://127.0.0.1:3998, to try **Connect AQUA Pay** end to end.
 
 ## Publishing
 

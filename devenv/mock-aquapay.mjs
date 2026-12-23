@@ -120,4 +120,4 @@ const server = http.createServer((req, res) => {
         send(res, 404, { error: 'not found' });
     });
 });
-server.listen(PORT, '0.0.0.0', () => console.log(`mock AQUA Pay on :${PORT}`));
+server.listen(PORT, process.env.MOCK_HOST ?? '127.0.0.1', () => console.log(`mock AQUA Pay on :${PORT}`));

@@ -77,6 +77,42 @@ public class AquaPayClient
         => Send<AquaPayBitcoinAllocation>(config, HttpMethod.Post, "payments/" + Uri.EscapeDataString(paymentId) + "/bitcoin",
             new JObject(), null, cancellationToken);
 
+    /// <summary>
+    /// What the store has set up in AQUA Pay (wallet linked, methods on). Null when this AQUA Pay
+    /// has no status endpoint yet (404); the caller then only knows the key works.
+    /// </summary>
+    public async Task<AquaPayStoreStatus?> GetStoreStatus(AquaPayConfig config, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await Send<AquaPayStoreStatus>(config, HttpMethod.Get, "store/status", null, null, cancellationToken);
+        }
+        catch (AquaPayException ex) when (ex.Status == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Swaps the one-time code AQUA Pay sent back with the merchant for a secret key. Called
+    /// server to server, with the same callback URL the code was approved for.
+    /// </summary>
+    public async Task<AquaPayConnectToken> ExchangeConnectCode(string apiUrl, string code, string redirect,
+        CancellationToken cancellationToken)
+    {
+        if (!IsAllowedApiUrl(apiUrl, out var baseUri) || baseUri is null)
+            throw new AquaPayException("The AQUA Pay URL must be https.");
+        var url = new Uri(baseUri, baseUri.AbsolutePath.TrimEnd('/') + "/api/v1/connect/btcpay/token");
+        using var request = new HttpRequestMessage(HttpMethod.Post, url);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        request.Content = new StringContent(new JObject { ["code"] = code, ["redirect"] = redirect }.ToString(Formatting.None),
+            Encoding.UTF8, "application/json");
+        var token = await Read<AquaPayConnectToken>(request, cancellationToken);
+        if (string.IsNullOrEmpty(token.SecretKey))
+            throw new AquaPayException("AQUA Pay did not return a key.");
+        return token;
+    }
+
     /// <summary>Checks the key works with the payments API (read only; creates nothing).</summary>
     public Task CheckKey(AquaPayConfig config, CancellationToken cancellationToken)
         => Send<JToken>(config, HttpMethod.Get, "payments/list?limit=1", null, null, cancellationToken);
@@ -97,7 +133,11 @@ public class AquaPayClient
             request.Headers.Add("Idempotency-Key", idempotencyKey);
         if (body is not null)
             request.Content = new StringContent(body.ToString(Formatting.None), Encoding.UTF8, "application/json");
+        return await Read<T>(request, cancellationToken);
+    }
 
+    private async Task<T> Read<T>(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
         var client = _httpClientFactory.CreateClient(HttpClientName);
         using var response = await client.SendAsync(request, cancellationToken);
         var text = await response.Content.ReadAsStringAsync(cancellationToken);

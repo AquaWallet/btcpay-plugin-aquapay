@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Rebuild the plugin package, install it into the local BTCPay, clear any "disabled after a
-# crash" state, and restart BTCPay (and the mock, which shares its network).
+# crash" state, and restart BTCPay (and the mock).
 set -euo pipefail
 cd "$(dirname "$0")"
 PATH="$HOME/.dotnet:$PATH" ../release.sh

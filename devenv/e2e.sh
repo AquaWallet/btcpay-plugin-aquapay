@@ -8,7 +8,7 @@
 #   Bitcoin: link, transaction seen → Processing, paid → Settled, too small → not offered
 set -euo pipefail
 cd "$(dirname "$0")"
-B=http://127.0.0.1:14143 M=http://127.0.0.1:18787
+B=http://127.0.0.1:14143 M=http://127.0.0.1:8787
 EMAIL=dev@example.com PASS='DevPass123!' KEYFILE=.apikey
 fail() { echo "FAIL: $*"; exit 1; }
 ok() { echo "ok   $*"; }
